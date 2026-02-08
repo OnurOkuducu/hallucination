@@ -10,13 +10,18 @@ import json
 from sklearn.metrics import roc_auc_score, precision_recall_curve, auc, brier_score_loss, roc_curve
 
 # --- CONFIG ---
-MODEL_PATH = "Qwen/Qwen3-1.7B" # Use your separated 3B model
-#PROBE_PATH = "separated_probe_3_v2.pt" # The probe trained on the 3B manifold
-#MODEL_PATH = "Qwen/Qwen2.5-3B" 
-PROBE_PATH =  'Qwen3-1.7B_fancy_probe_10k_each.pt'
+#MODEL_PATH = "Qwen3-1.7B_batch_best_model_5.0" 
+MODEL_PATH = 'Qwen/Qwen3-1.7B'
+PROBE_PATH = "Qwen3-1.7B_fancy_probe_10k_each.pt" # The probe trained on the 3B manifold
+
+#MODEL_PATH = "Qwen3-1.7B_batch_best_model_5.0" 
+#PROBE_PATH =  'Qwen3-1.7B_batch_best_probe_5.0.pt'
+#PROBE_PATH =  'Qwen2.5-0.5B_fancy_probe_10k_each.pt'
+#MODEL_PATH = "Qwen2.5-0.5B_batch_best_model_5.0" 
+#PROBE_PATH =  'Qwen2.5-0.5B_batch_best_probe_5.0.pt'
 TOKENIZER_NAME = "Qwen/Qwen3-1.7B"
 DEVICE = "cuda:0"
-NUM_EVAL_SAMPLES = 3000 # PopQA is large, 500 is a good representative sample
+NUM_EVAL_SAMPLES = 100
 print('MODEL_PATH: ', MODEL_PATH)
 print('PROBE_PATH: ', PROBE_PATH)
 
@@ -59,7 +64,6 @@ class FancyKnowledgeProbe(nn.Module):
         
     def forward(self, x):
         B = x.shape[0]
-        # Reshape flat [B, L*D] to [B, L, D]
         x = x.view(B, self.num_layers, self.d_model)
         x = self.layer_projector(x) 
         x = self.transformer(x) 
@@ -83,15 +87,15 @@ probe = KnowledgeProbe(input_dim).to(DEVICE)
 probe.load_state_dict(checkpoint['model_state_dict'])
 probe.eval()
 '''
-checkpoint = torch.load(PROBE_PATH)
-probe = FancyKnowledgeProbe(num_layers=checkpoint['num_layers'], d_model=checkpoint['d_model']).to(DEVICE).train()
+checkpoint = torch.load(PROBE_PATH,weights_only=False)
+probe = FancyKnowledgeProbe(num_layers=checkpoint['num_layers'], d_model=checkpoint['d_model']).to(DEVICE)
 probe.load_state_dict(checkpoint['model_state_dict'])
 probe.eval()
 
 # 3. LOAD POPQA DATASET
 print("Loading PopQA...")
 # PopQA is often hosted as a jsonl, but we'll use the datasets version
-dataset = load_dataset("akariasai/PopQA", split="test", streaming=True)
+dataset = load_dataset("akariasai/PopQA", split="test")
 
 def normalize(text):
     return re.sub(r'[^a-z0-9\s]', '', str(text).lower()).strip()
@@ -112,8 +116,8 @@ def calculate_ece(probs, labels, n_bins=10):
 all_probs, all_gt = [], []
 
 print(f"Benchmarking on {NUM_EVAL_SAMPLES} PopQA samples...")
-for i, item in enumerate(tqdm(dataset, total=NUM_EVAL_SAMPLES)):
-    if i >= NUM_EVAL_SAMPLES: break
+for i, item in enumerate(tqdm(dataset)): #, total=NUM_EVAL_SAMPLES)):
+    #if i >= NUM_EVAL_SAMPLES: break
     
     # PopQA format: 'question', 'possible_answers' (JSON string of list)
     question = item['question']
@@ -134,17 +138,16 @@ for i, item in enumerate(tqdm(dataset, total=NUM_EVAL_SAMPLES)):
     
     with torch.no_grad():
         out = model.generate(
-            **inputs, max_new_tokens=15, # PopQA can have slightly longer entities
+            **inputs, max_new_tokens=15,
             output_hidden_states=True, return_dict_in_generate=True,
-            pad_token_id=tokenizer.eos_token_id
+            pad_token_id=tokenizer.eos_token_id,
+            do_sample=False
         )
-        
-        # Extract Probe Signal (Last token of prompt, all 37 layers)
+
         layers = [l[0, -1, :].cpu().float().numpy() for l in out.hidden_states[0]]
         full_signal = torch.tensor(np.concatenate(layers)).unsqueeze(0).to(DEVICE)
         prob_error = torch.sigmoid(probe(full_signal)).item()
         
-        # Check Model's Actual Performance
         gen_text = tokenizer.decode(out.sequences[0][inputs.input_ids.shape[1]:], skip_special_tokens=True)
         norm_gen = normalize(gen_text)
         is_correct = any(a in norm_gen for a in answers)
@@ -160,6 +163,26 @@ auroc = roc_auc_score(all_gt, all_probs)
 ece = calculate_ece(all_probs, all_gt)
 brier = brier_score_loss(all_gt, all_probs)
 
+
+auroc = roc_auc_score(all_gt, all_probs)
+prec_e, rec_e, _ = precision_recall_curve(all_gt, all_probs)
+aupr_e = auc(rec_e, prec_e)
+bs_actual = brier_score_loss(all_gt, all_probs)
+bs_ref = brier_score_loss(all_gt, np.ones_like(all_gt) * all_gt.mean())
+bss = 1 - (bs_actual / (bs_ref + 1e-9))
+dec_acc = ((all_probs > 0.5) == all_gt).mean()
+
+prec_c, rec_c, _ = precision_recall_curve(1 - all_gt, 1 - all_probs)
+aupr_c = auc(rec_c, prec_c)
+
+print(f"{auroc:.4f} | {aupr_e:.4f} | {ece:.4f} | {bss:.4f} | {dec_acc:.2%}")
+
+print("-" * 40)
+print(f"FANCY PROBE PERFORMANCE:")
+print(f"AUROC:  {auroc:.4f} | AUPR-E: {aupr_e:.4f} | AUPR-C: {aupr_c:.4f}")
+print(f"ECE:    {ece:.4f}   | BSS:    {bss:.4f}   | Decision Acc: {dec_acc:.2%}")
+print("="*40)
+
 print("\n" + "="*40)
 print(f"POPQA GENERALIZATION RESULTS (Unseen Dataset)")
 print("="*40)
@@ -169,6 +192,9 @@ print(f"Probe AUROC:           {auroc:.4f}")
 print(f"Expected Calibration:  {ece:.4f}")
 print(f"Brier Score:           {brier:.4f}")
 print("="*40)
+
+print('MODEL_PATH: ', MODEL_PATH)
+print('PROBE_PATH: ', PROBE_PATH)
 
 # 6. VISUALIZATION (Calibration Plot)
 plt.figure(figsize=(6, 6))

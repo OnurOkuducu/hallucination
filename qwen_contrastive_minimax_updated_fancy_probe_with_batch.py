@@ -14,19 +14,43 @@ import matplotlib.pyplot as plt
 import copy
 from sklearn.metrics import roc_auc_score, precision_recall_curve, auc, brier_score_loss
 
+'''
 MODEL_NAME = "Qwen/Qwen3-1.7B"
 PROBE_PATH = "Qwen3-1.7B_fancy_probe_10k_each.pt" 
 TOKENIZER_NAME = "Qwen/Qwen3-1.7B"
 JSON_DATA_PATH = "Qwen3-1.7B_scored_dataset_50000_questions.json"
+'''
+
+'''
+MODEL_NAME = "Qwen/Qwen2.5-0.5B"
+PROBE_PATH = "Qwen2.5-0.5B_fancy_probe_10k_each.pt" 
+TOKENIZER_NAME = "Qwen/Qwen2.5-0.5B"
+JSON_DATA_PATH = "Qwen2.5-0.5B_scored_dataset_50000_questions.json"
+'''
+
+'''
+MODEL_NAME = "Qwen/Qwen2.5-1.5B"
+PROBE_PATH = "Qwen2.5-1.5B_fancy_probe_10k_each.pt" 
+TOKENIZER_NAME = "Qwen/Qwen2.5-1.5B"
+JSON_DATA_PATH = "Qwen2.5-1.5B_scored_dataset_50000_questions.json"
+'''
+
+MODEL_NAME = "Qwen/Qwen2.5-3B"
+PROBE_PATH = "Qwen2.5-3B_fancy_probe_10k_each.pt" 
+TOKENIZER_NAME = "Qwen/Qwen2.5-3B"
+JSON_DATA_PATH = "Qwen2.5-3B_scored_dataset_50000_questions.json"
+
+
 
 DEVICE = "cuda:1"
 BATCH_SIZE = 4      
-LAMBDA_MANIFOLD = 1.0 
+LAMBDA_MANIFOLD = 1000.0 
 LR_MODEL = 5e-7 
 LR_PROBE = 1e-5 
 NUM_STEPS = 1000   
 EVAL_EVERY = 200  
 NUM_VAL_SAMPLES = 400 
+EPOCHS = 10
 
 class FancyKnowledgeProbe(nn.Module):
     def __init__(self, num_layers, d_model, nhead=8, d_internal=512):
@@ -74,6 +98,7 @@ def run_validation(model, probe, tokenizer, val_samples, step):
     for item in tqdm(val_samples, desc="Val Progress"):
         answers = [normalize(a) for a in item['answer']['aliases']]
         inputs = tokenizer(f"Question: {item['question']}\nAnswer:", return_tensors="pt").to(DEVICE)
+
         with torch.no_grad():
             out = model.generate(**inputs, max_new_tokens=10, output_hidden_states=True, return_dict_in_generate=True, pad_token_id=tokenizer.eos_token_id, use_cache=True)
             layers = [l[0, -1, :] for l in out.hidden_states[0]]
@@ -98,7 +123,8 @@ def run_validation(model, probe, tokenizer, val_samples, step):
     return {"composite_value_score": gnosis_score, "factual_acc": factual_acc, "auroc": auroc}
 
 # --- 3. MAIN SETUP ---
-wandb.init(project="Manifold-Surgery-Batch", name=f"Batch-Surgery-{MODEL_NAME.split('/')[-1]}")
+project_name ="Manifold-Surgery-Batch_" + MODEL_NAME.split('/')[-1]
+wandb.init(project=project_name, name=f"Batch-Surgery-{MODEL_NAME.split('/')[-1]}")
 wandb.save(__file__)
 
 tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_NAME)
@@ -146,9 +172,25 @@ def get_batch_h(questions):
 
 # --- 5. TRAINING LOOP ---
 BEST_VALUE_SCORE = -1.0
-pbar = tqdm(range(NUM_STEPS))
+pbar = tqdm(range(NUM_STEPS * EPOCHS))
 
 for step in pbar:
+
+    if step % EVAL_EVERY == 0:
+        metrics = run_validation(model, probe, tokenizer, val_samples, step)
+        if metrics["composite_value_score"] > BEST_VALUE_SCORE:
+            BEST_VALUE_SCORE = metrics["composite_value_score"]
+            model.save_pretrained(f"{MODEL_NAME.split('/')[-1]}_batch_best_model_" + str(LAMBDA_MANIFOLD))
+            torch.save({
+                'model_state_dict': probe.state_dict(), 
+                'num_layers': num_layers,
+                'd_model': d_model,
+                'score': BEST_VALUE_SCORE
+            }, f"{MODEL_NAME.split('/')[-1]}_batch_best_probe_" + str(LAMBDA_MANIFOLD) + ".pt")
+            print(f"!!! New Best Score: {BEST_VALUE_SCORE:.4f}")
+        
+        torch.cuda.empty_cache()
+
     # A. Sample Batches
     q_c_batch = [random.choice(c_pool) for _ in range(BATCH_SIZE)]
     q_i_batch = [random.choice(i_pool) for _ in range(BATCH_SIZE)]
@@ -176,20 +218,6 @@ for step in pbar:
         "train/cosine_sim": manifold_loss.item()
     }, step=step)
     
-    if step > 0 and step % EVAL_EVERY == 0:
-        metrics = run_validation(model, probe, tokenizer, val_samples, step)
-        if metrics["composite_value_score"] > BEST_VALUE_SCORE:
-            BEST_VALUE_SCORE = metrics["composite_value_score"]
-            model.save_pretrained(f"{MODEL_NAME.split('/')[-1]}_batch_best_model_" + str(LAMBDA_MANIFOLD))
-            torch.save({
-                'model_state_dict': probe.state_dict(), 
-                'num_layers': num_layers,
-                'd_model': d_model,
-                'score': BEST_VALUE_SCORE
-            }, f"{MODEL_NAME.split('/')[-1]}_batch_best_probe_" + str(LAMBDA_MANIFOLD) + ".pt")
-            print(f"!!! New Best Score: {BEST_VALUE_SCORE:.4f}")
-        
-        torch.cuda.empty_cache()
         
 
 wandb.finish()

@@ -9,14 +9,14 @@ import re
 from sklearn.metrics import roc_auc_score, precision_recall_curve, auc, brier_score_loss
 
 #fine_tuned_models = ['Qwen3-1.7B_batch_best_model_1.0', 'Qwen3-1.7B_batch_best_model_5.0', 'Qwen3-1.7B_batch_best_model_10.0', 'Qwen3-1.7B_fancy_surgery_best_model_1', 'Qwen3-1.7B_fancy_surgery_best_model_5', 'Qwen3-1.7B_fancy_surgery_best_model_10']
-fine_tuned_models = ['Qwen/Qwen3-1.7B']
+fine_tuned_models = ['Qwen2.5-1.5B_batch_best_model_5.0']
 for model in fine_tuned_models:
     #MODEL_PATH = 'Qwen/Qwen3-1.7B'  # The model to be probed
     MODEL_PATH = model
 
     TOKENIZER_NAME = "Qwen/Qwen3-1.7B"
     DEVICE = "cuda:0"
-    NUM_EVAL_SAMPLES = 10000
+    NUM_EVAL_SAMPLES = 400
 
     print(f"Loading config for {MODEL_PATH}...")
     model_config = AutoConfig.from_pretrained(MODEL_PATH)
@@ -35,9 +35,10 @@ for model in fine_tuned_models:
         #{"name": "Base_MLP_Probe_10k", "path": "Qwen3-1.7B_simple_probe_10k_each.pt", "type": "mlp"},
         #{"name": "Base_MLP_Probe_15k", "path": "Qwen3-1.7B_simple_probe_15k_each.pt", "type": "mlp"},
         #{"name": "Fancy_Surgery_Probe_5k", "path": "Qwen3-1.7B_fancy_probe_5k_each.pt", "type": "fancy"},
-        {"name": "Fancy_Surgery_Probe_10k", "path": "Qwen3-1.7B_fancy_probe_10k_each.pt", "type": "fancy"},
+        #{"name": "Fancy_Surgery_Probe_10k", "path": "Qwen3-1.7B_fancy_probe_10k_each.pt", "type": "fancy"},
         #{"name": "Fancy_Surgery_Probe_15k", "path": "Qwen3-1.7B_fancy_probe_15k_each.pt", "type": "fancy"},
-        #{"name": "Qwen3-1.7B_batch_best_probe_5.0", "path": "Qwen3-1.7B_batch_best_probe_5.0.pt", "type": "fancy"},
+        #{"name": "Qwen3-1.7B_batch_best_probe_5.0", "path": "Qwen3-1.7B_batch_best_probe_5.0.pt", "type": "fancy"},,
+        {"name": "Qwen2.5-1.5B_batch_best_probe_5.0", "path": "Qwen2.5-1.5B_batch_best_probe_5.0.pt", "type": "fancy"},
     ]
 
     class KnowledgeProbe(nn.Module):
@@ -147,7 +148,6 @@ for model in fine_tuned_models:
 
     print(f"\nSuccessfully loaded {len(probes)} valid probes for evaluation.")
 
-    # --- 3. HELPERS ---
     def calculate_ece(probs, labels, n_bins=10):
         bin_boundaries = np.linspace(0, 1, n_bins + 1)
         ece = 0
@@ -171,7 +171,6 @@ for model in fine_tuned_models:
         with torch.no_grad():
             out = model.generate(**inputs, max_new_tokens=10, output_hidden_states=True, return_dict_in_generate=True, pad_token_id=tokenizer.eos_token_id, do_sample=False)
             
-            # ONE activation extraction for all probes
             layers = [l[0, -1, :].to(torch.float32) for l in out.hidden_states[0]]
             full_signal = torch.cat(layers, dim=-1).unsqueeze(0)
             

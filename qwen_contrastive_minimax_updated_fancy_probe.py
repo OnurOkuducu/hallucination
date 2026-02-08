@@ -21,12 +21,13 @@ JSON_DATA_PATH = "Qwen3-1.7B_scored_dataset_50000_questions.json"
 
 DEVICE = "cuda:0"
 
-LAMBDA_MANIFOLD = 5
+LAMBDA_MANIFOLD = 10.0
 LR_MODEL = 5e-7 
 LR_PROBE = 1e-5 
 NUM_STEPS = 2000
 EVAL_EVERY = 200  
 NUM_VAL_SAMPLES = 400 
+NUM_OF_EPOCHS = 10
 
 class FancyKnowledgeProbe(nn.Module):
     def __init__(self, num_layers, d_model, nhead=8, d_internal=512):
@@ -157,7 +158,7 @@ print("Validation data ready.")
 
 
 BEST_VALUE_SCORE = -1.0
-pbar = tqdm(range(NUM_STEPS))
+pbar = tqdm(range(NUM_STEPS * NUM_OF_EPOCHS))
 
 for step in pbar:
     q_c, q_i = correct_pool[step % len(correct_pool)], incorrect_pool[step % len(incorrect_pool)]
@@ -167,7 +168,6 @@ for step in pbar:
     out_c = model(**in_c, output_hidden_states=True)
     out_i = model(**in_i, output_hidden_states=True)
     
-    # Concatenate hidden states [1, Layers*Dim]
     h_c = torch.cat([lyr for lyr in out_c.hidden_states], dim=-1)[0, -1, :].unsqueeze(0).to(torch.float32)
     h_i = torch.cat([lyr for lyr in out_i.hidden_states], dim=-1)[0, -1, :].unsqueeze(0).to(torch.float32)
     

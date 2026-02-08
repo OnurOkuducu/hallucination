@@ -14,9 +14,9 @@ from sklearn.metrics import roc_auc_score, precision_recall_curve, auc, brier_sc
 
 #MODEL_PATH = 'Qwen3-1.7B_fancy_surgery_best_model'
 #PROBE_PATH = 'Qwen3-1.7B_fancy_surgery_best_probe.pt'
-MODEL_PATH = 'Qwen3-1.7B_regular_and_contrastive_ft_best_model_contrastive_5.0_sft_1.0'
+MODEL_PATH = 'Qwen3-1.7B_fancy_surgery_best_model_100'
 #PROBE_PATH = 'Qwen3-1.7B_batch_best_probe_5.0.pt'
-PROBE_PATH = 'Qwen3-1.7B_regular_and_contrastive_ft_best_probe_contrastive_5.0_sft_1.0.pt'
+PROBE_PATH = 'Qwen3-1.7B_fancy_surgery_best_probe_100.pt'
 #PROBE_PATH = 'Qwen3-1.7B_fancy_surgery_best_probe_20.pt'
 #PROBE_PATH = 'Qwen3-1.7B_fancy_surgery_best_probe_10.pt'
 TOKENIZER_NAME = "Qwen/Qwen3-1.7B" 
